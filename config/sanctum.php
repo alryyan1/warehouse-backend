@@ -50,7 +50,8 @@ return [
     |
     */
 
-    'expiration' => null,
+    // Sign users out after one shift (12 hours) by default; set SANCTUM_EXPIRATION (minutes) to change it.
+    'expiration' => env('SANCTUM_EXPIRATION', 720),
 
     /*
     |--------------------------------------------------------------------------

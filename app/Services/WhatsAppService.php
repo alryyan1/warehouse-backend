@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Client\HttpClientException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -41,9 +43,7 @@ class WhatsAppService
             throw new RuntimeException('WhatsApp Cloud API is not configured. Set WHATSAPP_PHONE_NUMBER_ID and WHATSAPP_ACCESS_TOKEN.');
         }
 
-        $response = Http::withToken($this->accessToken)
-            ->baseUrl("https://graph.facebook.com/{$this->apiVersion}")
-            ->acceptJson()
+        $response = $this->client()
             ->get("/{$this->phoneNumberId}", [
                 'fields' => 'verified_name,display_phone_number,quality_rating',
             ])
@@ -63,9 +63,7 @@ class WhatsAppService
             throw new RuntimeException('WhatsApp Business Account ID or access token is not configured.');
         }
 
-        $response = Http::withToken($this->accessToken)
-            ->baseUrl("https://graph.facebook.com/{$this->apiVersion}")
-            ->acceptJson()
+        $response = $this->client()
             ->get("/{$this->wabaId}/message_templates", [
                 'fields' => 'name,status,category,language,id',
                 'limit' => 100,
@@ -130,21 +128,32 @@ class WhatsAppService
         }
 
         try {
-            $response = Http::withToken($this->accessToken)
-                ->baseUrl("https://graph.facebook.com/{$this->apiVersion}")
-                ->acceptJson()
+            $response = $this->client()
                 ->post("/{$this->phoneNumberId}/messages", $payload)
                 ->throw();
-        } catch (RequestException $exception) {
+        } catch (HttpClientException $exception) {
             Log::error('WhatsApp Cloud API request failed', [
                 'payload' => $payload,
-                'response' => $exception->response?->json(),
+                'response' => $exception instanceof RequestException ? $exception->response->json() : $exception->getMessage(),
             ]);
 
             throw $exception;
         }
 
         return $response->json();
+    }
+
+    /**
+     * Short timeouts: these calls happen while a user waits for a response, so a slow or
+     * unreachable Graph API must fail fast instead of hanging the request for 30 seconds.
+     */
+    private function client(): PendingRequest
+    {
+        return Http::withToken($this->accessToken)
+            ->baseUrl("https://graph.facebook.com/{$this->apiVersion}")
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout(10);
     }
 
     /**

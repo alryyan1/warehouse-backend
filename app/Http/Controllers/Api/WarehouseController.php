@@ -3,9 +3,14 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Purchase;
+use App\Models\Requisition;
+use App\Models\Stock;
+use App\Models\StockMovement;
 use App\Models\Warehouse;
 use App\Support\ArabicValidation;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class WarehouseController extends Controller
 {
@@ -54,6 +59,19 @@ class WarehouseController extends Controller
 
     public function destroy(Warehouse $warehouse)
     {
+        $id = $warehouse->id;
+
+        $inUse = StockMovement::where('warehouse_id', $id)->orWhere('to_warehouse_id', $id)->exists()
+            || Purchase::where('warehouse_id', $id)->exists()
+            || Requisition::where('warehouse_id', $id)->exists()
+            || Stock::where('warehouse_id', $id)->where('quantity', '>', 0)->exists();
+
+        if ($inUse) {
+            throw ValidationException::withMessages([
+                'name' => 'لا يمكن حذف مخزن له حركات أو رصيد أو فواتير أو طلبات، يمكنك إيقافه بدلًا من ذلك',
+            ]);
+        }
+
         $warehouse->delete();
 
         return response()->json(null, 204);

@@ -6,10 +6,12 @@ use App\Http\Controllers\Controller;
 use App\Models\Requisition;
 use App\Models\RequisitionItem;
 use App\Models\StockMovement;
+use App\Rules\Active;
 use App\Services\WhatsAppService;
 use App\Support\ArabicValidation;
 use App\Support\BatchStock;
 use App\Support\LocksStock;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -38,7 +40,8 @@ class RequisitionController extends Controller
     public function index(Request $request)
     {
         $query = Requisition::with(['department', 'warehouse', 'requestedByUser', 'reviewedByUser', 'items.item.stocks'])
-            ->latest('created_at');
+            ->latest('created_at')
+            ->latest('id');
 
         if (! $request->user()->isAdmin()) {
             $query->where('department_id', $request->user()->department_id);
@@ -54,7 +57,7 @@ class RequisitionController extends Controller
             $query->where('warehouse_id', $request->integer('warehouse_id'));
         }
 
-        return $query->limit(200)->get();
+        return $query->paginate($this->perPage($request));
     }
 
     public function store(Request $request)
@@ -68,15 +71,22 @@ class RequisitionController extends Controller
         }
 
         $data = $request->validate([
-            'department_id' => [$isAdmin ? 'required' : 'nullable', 'exists:departments,id'],
-            'warehouse_id' => ['required', 'exists:warehouses,id'],
+            'department_id' => [$isAdmin ? 'required' : 'nullable', 'exists:departments,id', new Active('departments')],
+            'warehouse_id' => ['required', 'exists:warehouses,id', new Active('warehouses')],
             'note' => ['nullable', 'string', 'max:255'],
             'items' => ['required', 'array', 'min:1'],
-            'items.*.item_id' => ['required', 'exists:items,id'],
+            // One line per item: the same item twice would be reviewed and issued as two separate lines.
+            'items.*.item_id' => ['required', 'distinct', 'exists:items,id'],
             'items.*.quantity' => ['required', 'integer', 'min:1'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 
         $departmentId = $isAdmin ? $data['department_id'] : $request->user()->department_id;
+
+        if (! $isAdmin && ! $request->user()->department?->is_active) {
+            throw ValidationException::withMessages([
+                'department_id' => 'قسمك موقوف، لا يمكن إنشاء طلبات جديدة',
+            ]);
+        }
 
         $requisition = DB::transaction(function () use ($data, $request, $departmentId) {
             $requisition = Requisition::create([
@@ -124,10 +134,12 @@ class RequisitionController extends Controller
                     ],
                 ],
             ]);
-        } catch (RequestException $exception) {
+        } catch (HttpClientException $exception) {
+            // The requisition is already saved: a WhatsApp failure (API error, timeout or no network)
+            // must not turn into an error response, or the user would retry and create a duplicate.
             Log::warning('Failed to notify warehouse manager of new requisition via WhatsApp', [
                 'requisition_id' => $requisition->id,
-                'error' => $exception->response?->json(),
+                'error' => $exception instanceof RequestException ? $exception->response->json() : $exception->getMessage(),
             ]);
         }
     }
@@ -143,26 +155,43 @@ class RequisitionController extends Controller
 
     public function approve(Request $request, Requisition $requisition)
     {
-        if ($requisition->status !== 'pending') {
-            throw ValidationException::withMessages([
-                'status' => 'تم معالجة هذا الطلب مسبقًا',
-            ]);
-        }
-
         $data = $request->validate([
             'items' => ['required', 'array', 'min:1'],
-            'items.*.requisition_item_id' => ['required', 'exists:requisition_items,id'],
+            'items.*.requisition_item_id' => ['required', 'integer', 'distinct', 'exists:requisition_items,id'],
             'items.*.approved_quantity' => ['required', 'integer', 'min:0'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 
         DB::transaction(function () use ($data, $request, $requisition) {
-            foreach ($data['items'] as $line) {
-                $requisitionItem = RequisitionItem::with('item')
-                    ->where('requisition_id', $requisition->id)
-                    ->whereKey($line['requisition_item_id'])
-                    ->firstOrFail();
+            // Lock the requisition row and re-check its status inside the transaction, so two
+            // concurrent approvals cannot both pass the check and deduct stock twice.
+            $locked = Requisition::whereKey($requisition->id)->lockForUpdate()->firstOrFail();
 
-                $approvedQuantity = $line['approved_quantity'];
+            if ($locked->status !== 'pending') {
+                throw ValidationException::withMessages([
+                    'status' => 'تم معالجة هذا الطلب مسبقًا',
+                ]);
+            }
+
+            $requisitionItems = RequisitionItem::with('item')
+                ->where('requisition_id', $locked->id)
+                ->get()
+                ->keyBy('id');
+
+            $approved = collect($data['items'])->mapWithKeys(fn ($line) => [
+                (int) $line['requisition_item_id'] => (int) $line['approved_quantity'],
+            ]);
+
+            // Every line of the requisition must be decided, and only its own lines.
+            if ($approved->count() !== $requisitionItems->count()
+                || $requisitionItems->keys()->diff($approved->keys())->isNotEmpty()) {
+                throw ValidationException::withMessages([
+                    'items' => 'يجب تحديد الكمية المعتمدة لجميع أصناف الطلب',
+                ]);
+            }
+
+            // Process lines in item_id order so stock rows are always locked in the same order (avoids deadlocks).
+            foreach ($requisitionItems->sortBy('item_id') as $requisitionItem) {
+                $approvedQuantity = $approved[$requisitionItem->id];
 
                 if ($approvedQuantity > $requisitionItem->requested_quantity) {
                     throw ValidationException::withMessages([
@@ -171,7 +200,7 @@ class RequisitionController extends Controller
                 }
 
                 if ($approvedQuantity > 0) {
-                    $stock = $this->lockOrCreateStock($requisitionItem->item_id, $requisition->warehouse_id);
+                    $stock = $this->lockOrCreateStock($requisitionItem->item_id, $locked->warehouse_id);
 
                     if ($stock->quantity < $approvedQuantity) {
                         throw ValidationException::withMessages([
@@ -180,30 +209,30 @@ class RequisitionController extends Controller
                     }
 
                     $stock->decrement('quantity', $approvedQuantity);
-                    $this->consumeBatchStockFifo($requisitionItem->item_id, $requisition->warehouse_id, $approvedQuantity);
+                    $this->consumeBatchStockFifo($requisitionItem->item_id, $locked->warehouse_id, $approvedQuantity);
 
                     StockMovement::create([
                         'item_id' => $requisitionItem->item_id,
-                        'warehouse_id' => $requisition->warehouse_id,
+                        'warehouse_id' => $locked->warehouse_id,
                         'type' => 'out',
                         'quantity' => $approvedQuantity,
-                        'note' => 'صرف طلب قسم: '.$requisition->department->name,
+                        'note' => 'صرف طلب قسم: '.$locked->department->name,
                         'user_id' => $request->user()->id,
-                        'requisition_id' => $requisition->id,
+                        'requisition_id' => $locked->id,
                     ]);
                 }
 
                 $requisitionItem->update(['approved_quantity' => $approvedQuantity]);
             }
 
-            $requisition->update([
+            $locked->update([
                 'status' => 'approved',
                 'reviewed_by' => $request->user()->id,
                 'reviewed_at' => now(),
             ]);
         });
 
-        return $requisition->load(['department', 'warehouse', 'requestedByUser', 'reviewedByUser', 'items.item']);
+        return $requisition->refresh()->load(['department', 'warehouse', 'requestedByUser', 'reviewedByUser', 'items.item']);
     }
 
     public function reject(Request $request, Requisition $requisition)

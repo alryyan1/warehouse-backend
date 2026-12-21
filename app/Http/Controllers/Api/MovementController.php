@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\StockMovement;
+use App\Rules\Active;
 use App\Support\ArabicValidation;
 use App\Support\BatchStock;
 use App\Support\LocksStock;
@@ -30,14 +31,16 @@ class MovementController extends Controller
     public function index(Request $request)
     {
         $query = StockMovement::with(['item', 'warehouse', 'toWarehouse', 'user'])
-            ->latest('created_at');
+            ->latest('created_at')
+            ->latest('id');
 
         if ($request->filled('item_id')) {
             $query->where('item_id', $request->integer('item_id'));
         }
 
         if ($request->filled('warehouse_id')) {
-            $query->where('warehouse_id', $request->integer('warehouse_id'));
+            $warehouseId = $request->integer('warehouse_id');
+            $query->where(fn ($q) => $q->where('warehouse_id', $warehouseId)->orWhere('to_warehouse_id', $warehouseId));
         }
 
         if ($request->filled('type')) {
@@ -52,14 +55,14 @@ class MovementController extends Controller
             $query->whereDate('created_at', '<=', $request->date('to_date'));
         }
 
-        return $query->limit(200)->get();
+        return $query->paginate($this->perPage($request));
     }
 
     public function in(Request $request)
     {
         $data = $request->validate([
             'item_id' => ['required', 'exists:items,id'],
-            'warehouse_id' => ['required', 'exists:warehouses,id'],
+            'warehouse_id' => ['required', 'exists:warehouses,id', new Active('warehouses')],
             'quantity' => ['required', 'integer', 'min:1'],
             'note' => ['nullable', 'string', 'max:255'],
             'batch_number' => ['nullable', 'string', 'max:100'],
@@ -132,7 +135,8 @@ class MovementController extends Controller
         $data = $request->validate([
             'item_id' => ['required', 'exists:items,id'],
             'from_warehouse_id' => ['required', 'exists:warehouses,id', 'different:to_warehouse_id'],
-            'to_warehouse_id' => ['required', 'exists:warehouses,id'],
+            // The source may be inactive (so a deactivated warehouse can still be emptied), the destination may not.
+            'to_warehouse_id' => ['required', 'exists:warehouses,id', new Active('warehouses')],
             'quantity' => ['required', 'integer', 'min:1'],
             'note' => ['nullable', 'string', 'max:255'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);

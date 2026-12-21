@@ -22,6 +22,8 @@ class ArabicValidation
             'exists' => ':attribute المحدد غير موجود',
             'different' => ':attribute يجب أن يكون مختلفًا عن المخزن الآخر',
             'in' => ':attribute غير صالح',
+            'distinct' => ':attribute مكرر',
+            'not_regex' => ':attribute يحتوي على أحرف غير مسموحة',
             'array' => ':attribute يجب أن يكون قائمة',
             'date' => ':attribute تاريخ غير صالح',
         ];

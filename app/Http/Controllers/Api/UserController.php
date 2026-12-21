@@ -3,11 +3,15 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Purchase;
+use App\Models\Requisition;
+use App\Models\StockMovement;
 use App\Models\User;
 use App\Support\ArabicValidation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
+use Illuminate\Validation\ValidationException;
 
 class UserController extends Controller
 {
@@ -17,6 +21,7 @@ class UserController extends Controller
         'password' => 'كلمة المرور',
         'role' => 'الدور',
         'department_id' => 'القسم',
+        'is_active' => 'الحالة',
     ];
 
     public function index()
@@ -32,6 +37,7 @@ class UserController extends Controller
             'password' => ['required', Password::min(6)],
             'role' => ['required', 'in:admin,staff'],
             'department_id' => ['nullable', 'exists:departments,id'],
+            'is_active' => ['boolean'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 
         $data['password'] = Hash::make($data['password']);
@@ -52,7 +58,24 @@ class UserController extends Controller
             'password' => ['nullable', Password::min(6)],
             'role' => ['required', 'in:admin,staff'],
             'department_id' => ['nullable', 'exists:departments,id'],
+            'is_active' => ['boolean'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
+
+        $deactivating = array_key_exists('is_active', $data) && ! $data['is_active'];
+
+        if ($request->user()->is($user)) {
+            if ($data['role'] !== 'admin') {
+                throw ValidationException::withMessages(['role' => 'لا يمكنك تغيير دورك بنفسك']);
+            }
+
+            if ($deactivating) {
+                throw ValidationException::withMessages(['is_active' => 'لا يمكنك إيقاف حسابك بنفسك']);
+            }
+        }
+
+        if ($user->isAdmin() && $user->is_active && ($data['role'] !== 'admin' || $deactivating)) {
+            $this->ensureNotLastActiveAdmin();
+        }
 
         if (! empty($data['password'])) {
             $data['password'] = Hash::make($data['password']);
@@ -62,13 +85,46 @@ class UserController extends Controller
 
         $user->update($data);
 
+        // A disabled account must be signed out everywhere right away, not only at its next login.
+        if (! $user->is_active) {
+            $user->tokens()->delete();
+        }
+
         return $user;
     }
 
-    public function destroy(User $user)
+    public function destroy(Request $request, User $user)
     {
+        if ($request->user()->is($user)) {
+            throw ValidationException::withMessages(['user' => 'لا يمكنك حذف حسابك بنفسك']);
+        }
+
+        if ($user->isAdmin() && $user->is_active) {
+            $this->ensureNotLastActiveAdmin();
+        }
+
+        $hasHistory = StockMovement::where('user_id', $user->id)->exists()
+            || Purchase::where('user_id', $user->id)->exists()
+            || Requisition::where('requested_by', $user->id)->orWhere('reviewed_by', $user->id)->exists();
+
+        if ($hasHistory) {
+            throw ValidationException::withMessages([
+                'user' => 'لا يمكن حذف مستخدم له حركات أو فواتير أو طلبات مسجلة، يمكنك إيقاف حسابه بدلًا من ذلك',
+            ]);
+        }
+
+        $user->tokens()->delete();
         $user->delete();
 
         return response()->json(null, 204);
+    }
+
+    private function ensureNotLastActiveAdmin(): void
+    {
+        if (User::where('role', 'admin')->where('is_active', true)->count() <= 1) {
+            throw ValidationException::withMessages([
+                'role' => 'لا يمكن إزالة آخر مدير نشط في النظام',
+            ]);
+        }
     }
 }

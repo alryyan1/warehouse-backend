@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\WhatsAppService;
 use App\Support\ArabicValidation;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 
@@ -59,10 +60,10 @@ class WhatsAppController extends Controller
 
         try {
             $result = $send();
-        } catch (RequestException $exception) {
+        } catch (HttpClientException $exception) {
             return response()->json([
                 'message' => 'فشل إرسال رسالة واتساب',
-                'error' => $exception->response?->json() ?? $exception->getMessage(),
+                'error' => $exception instanceof RequestException ? $exception->response->json() : $exception->getMessage(),
             ], 422);
         }
 

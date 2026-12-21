@@ -4,8 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Department;
+use App\Models\Requisition;
+use App\Models\User;
 use App\Support\ArabicValidation;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 class DepartmentController extends Controller
 {
@@ -48,6 +51,13 @@ class DepartmentController extends Controller
 
     public function destroy(Department $department)
     {
+        if (Requisition::where('department_id', $department->id)->exists()
+            || User::where('department_id', $department->id)->exists()) {
+            throw ValidationException::withMessages([
+                'name' => 'لا يمكن حذف قسم له طلبات أو موظفون مرتبطون به، يمكنك إيقافه بدلًا من ذلك',
+            ]);
+        }
+
         $department->delete();
 
         return response()->json(null, 204);

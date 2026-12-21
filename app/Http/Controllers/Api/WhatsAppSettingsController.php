@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\WhatsAppService;
 use App\Support\ArabicValidation;
+use Illuminate\Http\Client\HttpClientException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 
 class WhatsAppSettingsController extends Controller
@@ -33,7 +35,7 @@ class WhatsAppSettingsController extends Controller
 
         try {
             $info = $this->whatsApp->getPhoneNumberInfo();
-        } catch (RequestException) {
+        } catch (HttpClientException) {
             return response()->json(['configured' => true, 'reachable' => false]);
         }
 
@@ -66,10 +68,10 @@ class WhatsAppSettingsController extends Controller
     {
         try {
             return response()->json(['data' => $this->whatsApp->getMessageTemplates()]);
-        } catch (RequestException $exception) {
+        } catch (HttpClientException $exception) {
             return response()->json([
                 'message' => 'تعذر جلب قوالب واتساب',
-                'error' => $exception->response?->json() ?? $exception->getMessage(),
+                'error' => $exception instanceof RequestException ? $exception->response->json() : $exception->getMessage(),
             ], 422);
         }
     }
@@ -77,12 +79,13 @@ class WhatsAppSettingsController extends Controller
     public function update(Request $request)
     {
         $data = $request->validate([
-            'api_version' => ['nullable', 'string', 'max:10'],
-            'phone_number_id' => ['nullable', 'string', 'max:50'],
-            'access_token' => ['nullable', 'string', 'max:1000'],
-            'waba_id' => ['nullable', 'string', 'max:50'],
-            'app_id' => ['nullable', 'string', 'max:50'],
-            'verify_token' => ['nullable', 'string', 'max:255'],
+            // Line breaks would let a value spill onto a new .env line, so they are rejected.
+            'api_version' => ['nullable', 'string', 'max:10', 'not_regex:/[\r\n]/'],
+            'phone_number_id' => ['nullable', 'string', 'max:50', 'not_regex:/[\r\n]/'],
+            'access_token' => ['nullable', 'string', 'max:1000', 'not_regex:/[\r\n]/'],
+            'waba_id' => ['nullable', 'string', 'max:50', 'not_regex:/[\r\n]/'],
+            'app_id' => ['nullable', 'string', 'max:50', 'not_regex:/[\r\n]/'],
+            'verify_token' => ['nullable', 'string', 'max:255', 'not_regex:/[\r\n]/'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 
         $values = [
@@ -112,15 +115,37 @@ class WhatsAppSettingsController extends Controller
         $content = File::get($path);
 
         foreach ($values as $key => $value) {
-            $needsQuotes = $value === '' || str_contains($value, ' ') || str_contains($value, '#');
-            $formatted = $needsQuotes ? '"'.$value.'"' : $value;
-            $pattern = '/^'.preg_quote($key, '/').'=.*$/m';
+            $line = $key.'='.$this->formatEnvValue($value);
+            // [^\r\n]* (not .*) so a CRLF .env keeps its \r line endings.
+            $pattern = '/^'.preg_quote($key, '/').'=[^\r\n]*/m';
 
+            // A callback (not a replacement string) so "$1" or "\1" inside a value is never
+            // treated as a regex back-reference.
             $content = preg_match($pattern, $content)
-                ? preg_replace($pattern, $key.'='.$formatted, $content)
-                : rtrim($content).PHP_EOL.$key.'='.$formatted.PHP_EOL;
+                ? preg_replace_callback($pattern, fn () => $line, $content, 1)
+                : rtrim($content).PHP_EOL.$line.PHP_EOL;
         }
 
-        File::put($path, $content);
+        File::put($path, $content, true);
+
+        // With a cached config, .env is never read again, so the new values would silently
+        // have no effect. Clearing the cache makes the next request pick them up.
+        if (app()->configurationIsCached()) {
+            Artisan::call('config:clear');
+        }
+    }
+
+    /**
+     * Quote a value so .env parsing gives back exactly the same string. Single quotes are fully
+     * literal (no ${VAR} expansion, no escapes); a value that itself contains a single quote is
+     * double-quoted with \, " and $ escaped. Newlines are rejected by validation.
+     */
+    private function formatEnvValue(string $value): string
+    {
+        if (! str_contains($value, "'")) {
+            return "'".$value."'";
+        }
+
+        return '"'.str_replace(['\\', '"', '$'], ['\\\\', '\\"', '\\$'], $value).'"';
     }
 }
