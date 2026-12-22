@@ -48,5 +48,6 @@ class DatabaseSeeder extends Seeder
         }
 
         $this->call(LabConsumablesSeeder::class);
+        $this->call(LabItemsSeeder::class);
     }
 }
