@@ -8,8 +8,10 @@ use App\Models\Requisition;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Support\ArabicValidation;
+use App\Support\Permissions;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 use Illuminate\Validation\ValidationException;
 
@@ -24,6 +26,15 @@ class UserController extends Controller
         'is_active' => 'الحالة',
     ];
 
+    /** Roles a user can be given, with their Arabic labels and permissions. */
+    public function roles()
+    {
+        return response()->json([
+            'roles' => Permissions::rolesForApi(),
+            'permissions' => Permissions::PERMISSIONS,
+        ]);
+    }
+
     public function index()
     {
         return User::with('department')->orderBy('name')->get();
@@ -35,8 +46,8 @@ class UserController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'username' => ['required', 'string', 'max:255', 'unique:users,username'],
             'password' => ['required', Password::min(6)],
-            'role' => ['required', 'in:admin,staff'],
-            'department_id' => ['nullable', 'exists:departments,id'],
+            'role' => ['required', Rule::in(Permissions::roleNames())],
+            'department_id' => [Rule::requiredIf($request->input('role') === 'department_staff'), 'nullable', 'exists:departments,id'],
             'is_active' => ['boolean'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 
@@ -56,8 +67,8 @@ class UserController extends Controller
             'name' => ['required', 'string', 'max:255'],
             'username' => ['required', 'string', 'max:255', 'unique:users,username,'.$user->id],
             'password' => ['nullable', Password::min(6)],
-            'role' => ['required', 'in:admin,staff'],
-            'department_id' => ['nullable', 'exists:departments,id'],
+            'role' => ['required', Rule::in(Permissions::roleNames())],
+            'department_id' => [Rule::requiredIf($request->input('role') === 'department_staff'), 'nullable', 'exists:departments,id'],
             'is_active' => ['boolean'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 

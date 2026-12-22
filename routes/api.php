@@ -24,70 +24,99 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', [AuthController::class, 'me']);
     Route::put('/profile', [AuthController::class, 'updateProfile']);
 
-    Route::get('/dashboard/stats', [DashboardController::class, 'stats']);
-
+    // Reference lists that every signed-in user needs to fill in forms.
     Route::get('/warehouses', [WarehouseController::class, 'index']);
     Route::get('/warehouses/{warehouse}', [WarehouseController::class, 'show']);
-
-    Route::get('/items', [ItemController::class, 'index']);
-    Route::get('/items/{item}', [ItemController::class, 'show']);
-
     Route::get('/categories', [CategoryController::class, 'index']);
-
-    Route::get('/stocks', [StockController::class, 'index']);
-    Route::get('/stock-batches', [StockBatchController::class, 'index']);
-
-    Route::get('/movements', [MovementController::class, 'index']);
-    Route::post('/movements/in', [MovementController::class, 'in']);
-    Route::post('/movements/out', [MovementController::class, 'out']);
-    Route::post('/movements/transfer', [MovementController::class, 'transfer']);
-
-    Route::get('/suppliers', [SupplierController::class, 'index']);
-    Route::get('/suppliers/{supplier}', [SupplierController::class, 'show']);
-
-    Route::get('/purchases', [PurchaseController::class, 'index']);
-    Route::get('/purchases/{purchase}', [PurchaseController::class, 'show']);
-    Route::post('/purchases', [PurchaseController::class, 'store']);
-    Route::post('/purchases/{purchase}/items', [PurchaseController::class, 'addItem']);
-    Route::put('/purchases/{purchase}/items/{item}', [PurchaseController::class, 'updateItem']);
-    Route::delete('/purchases/{purchase}/items/{item}', [PurchaseController::class, 'destroyItem']);
-    Route::post('/purchases/{purchase}/confirm', [PurchaseController::class, 'confirm']);
-
     Route::get('/departments', [DepartmentController::class, 'index']);
-
-    Route::get('/requisitions', [RequisitionController::class, 'index']);
-    Route::get('/requisitions/{requisition}', [RequisitionController::class, 'show']);
-    Route::post('/requisitions', [RequisitionController::class, 'store']);
-
     Route::get('/whatsapp/status', [WhatsAppSettingsController::class, 'status']);
 
-    Route::middleware('admin')->group(function () {
-        Route::post('/suppliers', [SupplierController::class, 'store']);
-        Route::put('/suppliers/{supplier}', [SupplierController::class, 'update']);
-        Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy']);
+    Route::get('/dashboard/stats', [DashboardController::class, 'stats'])->middleware('permission:dashboard.view');
 
-        Route::post('/warehouses', [WarehouseController::class, 'store']);
-        Route::put('/warehouses/{warehouse}', [WarehouseController::class, 'update']);
-        Route::delete('/warehouses/{warehouse}', [WarehouseController::class, 'destroy']);
-
+    // Items
+    Route::middleware('permission:items.view')->group(function () {
+        Route::get('/items', [ItemController::class, 'index']);
+        Route::get('/items/{item}', [ItemController::class, 'show']);
+    });
+    Route::middleware('permission:items.manage')->group(function () {
         Route::post('/items', [ItemController::class, 'store']);
         Route::put('/items/{item}', [ItemController::class, 'update']);
+    });
 
-        Route::apiResource('users', UserController::class);
-
-        Route::post('/departments', [DepartmentController::class, 'store']);
-        Route::put('/departments/{department}', [DepartmentController::class, 'update']);
-        Route::delete('/departments/{department}', [DepartmentController::class, 'destroy']);
-
+    Route::middleware('permission:categories.manage')->group(function () {
         Route::post('/categories', [CategoryController::class, 'store']);
         Route::put('/categories/{category}', [CategoryController::class, 'update']);
         Route::delete('/categories/{category}', [CategoryController::class, 'destroy']);
+    });
 
-        Route::post('/requisitions/{requisition}/approve', [RequisitionController::class, 'approve']);
-        Route::post('/requisitions/{requisition}/reject', [RequisitionController::class, 'reject']);
+    // Stock
+    Route::middleware('permission:stocks.view')->group(function () {
+        Route::get('/stocks', [StockController::class, 'index']);
+        Route::get('/stock-batches', [StockBatchController::class, 'index']);
+    });
 
+    // Movements
+    Route::get('/movements', [MovementController::class, 'index'])->middleware('permission:movements.view');
+    Route::post('/movements/in', [MovementController::class, 'in'])->middleware('permission:movements.in');
+    Route::post('/movements/out', [MovementController::class, 'out'])->middleware('permission:movements.out');
+    Route::post('/movements/transfer', [MovementController::class, 'transfer'])->middleware('permission:movements.transfer');
+
+    // Suppliers
+    Route::middleware('permission:suppliers.view')->group(function () {
+        Route::get('/suppliers', [SupplierController::class, 'index']);
+        Route::get('/suppliers/{supplier}', [SupplierController::class, 'show']);
+    });
+    Route::middleware('permission:suppliers.manage')->group(function () {
+        Route::post('/suppliers', [SupplierController::class, 'store']);
+        Route::put('/suppliers/{supplier}', [SupplierController::class, 'update']);
+        Route::delete('/suppliers/{supplier}', [SupplierController::class, 'destroy']);
+    });
+
+    // Purchases
+    Route::middleware('permission:purchases.view')->group(function () {
+        Route::get('/purchases', [PurchaseController::class, 'index']);
+        Route::get('/purchases/{purchase}', [PurchaseController::class, 'show']);
+    });
+    Route::middleware('permission:purchases.create')->group(function () {
+        Route::post('/purchases', [PurchaseController::class, 'store']);
+        Route::post('/purchases/{purchase}/items', [PurchaseController::class, 'addItem']);
+        Route::put('/purchases/{purchase}/items/{item}', [PurchaseController::class, 'updateItem']);
+        Route::delete('/purchases/{purchase}/items/{item}', [PurchaseController::class, 'destroyItem']);
+    });
+    Route::post('/purchases/{purchase}/confirm', [PurchaseController::class, 'confirm'])->middleware('permission:purchases.confirm');
+
+    // Department requisitions (which departments a user may see is decided in the controller)
+    Route::middleware('permission:requisitions.view.own|requisitions.view.all')->group(function () {
+        Route::get('/requisitions', [RequisitionController::class, 'index']);
+        Route::get('/requisitions/{requisition}', [RequisitionController::class, 'show']);
+    });
+    Route::post('/requisitions', [RequisitionController::class, 'store'])->middleware('permission:requisitions.create');
+    Route::post('/requisitions/{requisition}/approve', [RequisitionController::class, 'approve'])->middleware('permission:requisitions.approve');
+    Route::post('/requisitions/{requisition}/reject', [RequisitionController::class, 'reject'])->middleware('permission:requisitions.reject');
+
+    // Administration
+    Route::middleware('permission:warehouses.manage')->group(function () {
+        Route::post('/warehouses', [WarehouseController::class, 'store']);
+        Route::put('/warehouses/{warehouse}', [WarehouseController::class, 'update']);
+        Route::delete('/warehouses/{warehouse}', [WarehouseController::class, 'destroy']);
+    });
+
+    Route::middleware('permission:departments.manage')->group(function () {
+        Route::post('/departments', [DepartmentController::class, 'store']);
+        Route::put('/departments/{department}', [DepartmentController::class, 'update']);
+        Route::delete('/departments/{department}', [DepartmentController::class, 'destroy']);
+    });
+
+    Route::middleware('permission:users.manage')->group(function () {
+        Route::get('/roles', [UserController::class, 'roles']);
+        Route::apiResource('users', UserController::class);
+    });
+
+    Route::middleware('permission:whatsapp.send')->group(function () {
         Route::post('/whatsapp/send-message', [WhatsAppController::class, 'sendMessage']);
         Route::post('/whatsapp/send-template', [WhatsAppController::class, 'sendTemplate']);
+    });
+    Route::middleware('permission:whatsapp.settings')->group(function () {
         Route::get('/whatsapp/settings', [WhatsAppSettingsController::class, 'show']);
         Route::put('/whatsapp/settings', [WhatsAppSettingsController::class, 'update']);
         Route::get('/whatsapp/templates', [WhatsAppSettingsController::class, 'templates']);

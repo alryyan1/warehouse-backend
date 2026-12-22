@@ -19,12 +19,14 @@ class ItemController extends Controller
         'cost_price' => 'سعر التكلفة',
     ];
 
-    public function index()
+    public function index(Request $request)
     {
-        return Item::with('category')
+        $items = Item::with('category')
             ->withSum('stocks as quantity_on_hand', 'quantity')
             ->orderBy('name')
             ->get();
+
+        return $this->canSeeStock($request) ? $items : $items->makeHidden(self::STOCK_FIELDS);
     }
 
     public function store(Request $request)
@@ -42,9 +44,19 @@ class ItemController extends Controller
         return response()->json(Item::create($data)->load('category'), 201);
     }
 
-    public function show(Item $item)
+    public function show(Request $request, Item $item)
     {
-        return $item->load('category')->loadSum('stocks as quantity_on_hand', 'quantity');
+        $item->load('category')->loadSum('stocks as quantity_on_hand', 'quantity');
+
+        return $this->canSeeStock($request) ? $item : $item->makeHidden(self::STOCK_FIELDS);
+    }
+
+    /** Cost and balance are hidden from users who may only browse the catalog (e.g. department staff). */
+    private const STOCK_FIELDS = ['cost_price', 'quantity_on_hand'];
+
+    private function canSeeStock(Request $request): bool
+    {
+        return $request->user()->can('stocks.view');
     }
 
     public function update(Request $request, Item $item)

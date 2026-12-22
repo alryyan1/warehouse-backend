@@ -61,7 +61,7 @@ class AuthController extends Controller
 
         return response()->json([
             'token' => $token,
-            'user' => $user->load('department'),
+            'user' => $user->toAuthPayload(),
         ]);
     }
 
@@ -74,7 +74,7 @@ class AuthController extends Controller
 
     public function me(Request $request)
     {
-        return response()->json($request->user()->load('department'));
+        return response()->json($request->user()->toAuthPayload());
     }
 
     public function updateProfile(Request $request)
@@ -104,6 +104,6 @@ class AuthController extends Controller
         $user->name = $data['name'];
         $user->save();
 
-        return response()->json($user->load('department'));
+        return response()->json($user->toAuthPayload());
     }
 }

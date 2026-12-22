@@ -37,7 +37,7 @@ class BugHuntTest extends TestCase
         parent::setUp();
         $this->dept = Department::create(['name' => 'ICU', 'is_active' => true]);
         $this->admin = User::create(['name' => 'A', 'username' => 'admin', 'password' => 'secret12', 'role' => 'admin']);
-        $this->staff = User::create(['name' => 'S', 'username' => 'staff', 'password' => 'secret12', 'role' => 'staff', 'department_id' => $this->dept->id]);
+        $this->staff = User::create(['name' => 'S', 'username' => 'staff', 'password' => 'secret12', 'role' => 'department_staff', 'department_id' => $this->dept->id]);
         $this->wh = Warehouse::create(['name' => 'Main', 'is_active' => true]);
         $this->wh2 = Warehouse::create(['name' => 'Second', 'is_active' => true]);
         $this->item = Item::create(['name' => 'Gloves', 'unit' => 'box', 'cost_price' => 10, 'units_per_purchase_unit' => 10, 'purchase_unit' => 'carton']);
@@ -112,8 +112,6 @@ class BugHuntTest extends TestCase
 
     public function test_staff_cannot_withdraw_stock_directly(): void
     {
-        $this->markTestSkipped('Pending decision: staff/department permissions (roles).');
-
         $this->stockIn(100);
         Sanctum::actingAs($this->staff);
         $this->postJson('/api/movements/out', ['item_id' => $this->item->id, 'warehouse_id' => $this->wh->id, 'quantity' => 50])
@@ -122,8 +120,6 @@ class BugHuntTest extends TestCase
 
     public function test_staff_cannot_confirm_purchase(): void
     {
-        $this->markTestSkipped('Pending decision: staff/department permissions (roles).');
-
         $supplier = Supplier::create(['name' => 'Sup', 'is_active' => true]);
         Sanctum::actingAs($this->staff);
         $p = $this->postJson('/api/purchases', ['supplier_id' => $supplier->id, 'warehouse_id' => $this->wh->id, 'purchase_date' => '2026-12-01']);
@@ -185,7 +181,7 @@ class BugHuntTest extends TestCase
     public function test_unused_records_can_still_be_deleted(): void
     {
         Sanctum::actingAs($this->admin);
-        $u = User::create(['name' => 'N', 'username' => 'newbie', 'password' => 'secret12', 'role' => 'staff']);
+        $u = User::create(['name' => 'N', 'username' => 'newbie', 'password' => 'secret12', 'role' => 'storekeeper']);
         $d = Department::create(['name' => 'Empty', 'is_active' => true]);
         $this->deleteJson("/api/users/{$u->id}")->assertNoContent();
         $this->deleteJson("/api/departments/{$d->id}")->assertNoContent();
@@ -210,7 +206,7 @@ class BugHuntTest extends TestCase
     {
         Sanctum::actingAs($this->admin);
         $base = ['name' => 'A', 'username' => 'admin'];
-        $this->putJson("/api/users/{$this->admin->id}", $base + ['role' => 'staff'])->assertStatus(422);
+        $this->putJson("/api/users/{$this->admin->id}", $base + ['role' => 'storekeeper'])->assertStatus(422);
         $this->putJson("/api/users/{$this->admin->id}", $base + ['role' => 'admin', 'is_active' => false])->assertStatus(422);
         $this->assertSame('admin', $this->admin->fresh()->role);
         $this->assertTrue($this->admin->fresh()->is_active);
@@ -221,7 +217,7 @@ class BugHuntTest extends TestCase
         $token = $this->postJson('/api/login', ['username' => 'staff', 'password' => 'secret12'])->assertOk()->json('token');
 
         Sanctum::actingAs($this->admin);
-        $this->putJson("/api/users/{$this->staff->id}", ['name' => 'S', 'username' => 'staff', 'role' => 'staff', 'department_id' => $this->dept->id, 'is_active' => false])
+        $this->putJson("/api/users/{$this->staff->id}", ['name' => 'S', 'username' => 'staff', 'role' => 'department_staff', 'department_id' => $this->dept->id, 'is_active' => false])
             ->assertOk()->assertJsonPath('is_active', false);
 
         $this->app['auth']->forgetGuards();
@@ -488,7 +484,7 @@ class BugHuntTest extends TestCase
         $own = $this->getJson("/api/requisitions/{$req['id']}");
         $own->assertOk();
         $other = Department::create(['name' => 'ER', 'is_active' => true]);
-        $u = User::create(['name' => 'X', 'username' => 'x', 'password' => 'secret12', 'role' => 'staff', 'department_id' => $other->id]);
+        $u = User::create(['name' => 'X', 'username' => 'x', 'password' => 'secret12', 'role' => 'department_staff', 'department_id' => $other->id]);
         Sanctum::actingAs($u);
         $this->getJson("/api/requisitions/{$req['id']}")->assertForbidden();
     }

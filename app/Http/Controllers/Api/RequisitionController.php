@@ -39,11 +39,14 @@ class RequisitionController extends Controller
 
     public function index(Request $request)
     {
-        $query = Requisition::with(['department', 'warehouse', 'requestedByUser', 'reviewedByUser', 'items.item.stocks'])
+        // Per-warehouse balances are only needed (and only shown) to people who review requests.
+        $itemRelation = $request->user()->can('stocks.view') ? 'items.item.stocks' : 'items.item';
+
+        $query = Requisition::with(['department', 'warehouse', 'requestedByUser', 'reviewedByUser', $itemRelation])
             ->latest('created_at')
             ->latest('id');
 
-        if (! $request->user()->isAdmin()) {
+        if (! $this->seesAllDepartments($request)) {
             $query->where('department_id', $request->user()->department_id);
         } elseif ($request->filled('department_id')) {
             $query->where('department_id', $request->integer('department_id'));
@@ -62,16 +65,18 @@ class RequisitionController extends Controller
 
     public function store(Request $request)
     {
-        $isAdmin = $request->user()->isAdmin();
+        // Users who work across departments (admin, storekeeper) choose the department;
+        // everyone else always requests for their own.
+        $picksDepartment = $this->seesAllDepartments($request);
 
-        if (! $isAdmin && ! $request->user()->department_id) {
+        if (! $picksDepartment && ! $request->user()->department_id) {
             throw ValidationException::withMessages([
                 'department_id' => 'حسابك غير مرتبط بأي قسم، يرجى التواصل مع الإدارة',
             ]);
         }
 
         $data = $request->validate([
-            'department_id' => [$isAdmin ? 'required' : 'nullable', 'exists:departments,id', new Active('departments')],
+            'department_id' => [$picksDepartment ? 'required' : 'nullable', 'exists:departments,id', new Active('departments')],
             'warehouse_id' => ['required', 'exists:warehouses,id', new Active('warehouses')],
             'note' => ['nullable', 'string', 'max:255'],
             'items' => ['required', 'array', 'min:1'],
@@ -80,9 +85,9 @@ class RequisitionController extends Controller
             'items.*.quantity' => ['required', 'integer', 'min:1'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 
-        $departmentId = $isAdmin ? $data['department_id'] : $request->user()->department_id;
+        $departmentId = $picksDepartment ? $data['department_id'] : $request->user()->department_id;
 
-        if (! $isAdmin && ! $request->user()->department?->is_active) {
+        if (! $picksDepartment && ! $request->user()->department?->is_active) {
             throw ValidationException::withMessages([
                 'department_id' => 'قسمك موقوف، لا يمكن إنشاء طلبات جديدة',
             ]);
@@ -146,7 +151,7 @@ class RequisitionController extends Controller
 
     public function show(Request $request, Requisition $requisition)
     {
-        if (! $request->user()->isAdmin() && $requisition->department_id !== $request->user()->department_id) {
+        if (! $this->seesAllDepartments($request) && $requisition->department_id !== $request->user()->department_id) {
             abort(403);
         }
 
@@ -255,5 +260,10 @@ class RequisitionController extends Controller
         ]);
 
         return $requisition->load(['department', 'warehouse', 'requestedByUser', 'reviewedByUser', 'items.item']);
+    }
+
+    private function seesAllDepartments(Request $request): bool
+    {
+        return $request->user()->can('requisitions.view.all');
     }
 }
