@@ -27,6 +27,8 @@ class ArabicValidation
             'array' => ':attribute يجب أن يكون قائمة',
             'present' => ':attribute مطلوب',
             'date' => ':attribute تاريخ غير صالح',
+            'after_or_equal' => ':attribute لا يمكن أن يسبق :date',
+            'prohibited' => ':attribute لا يمكن تغييره',
         ];
     }
 }

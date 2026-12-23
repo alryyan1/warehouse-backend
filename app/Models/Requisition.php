@@ -44,6 +44,7 @@ class Requisition extends Model
     use HasFactory;
 
     protected $fillable = [
+        'daily_number',
         'department_id',
         'warehouse_id',
         'status',

@@ -39,6 +39,7 @@ class PurchaseItem extends Model
 
     protected $fillable = [
         'purchase_id',
+        'purchase_order_item_id',
         'item_id',
         'quantity',
         'unit_cost',
@@ -64,5 +65,10 @@ class PurchaseItem extends Model
     public function item()
     {
         return $this->belongsTo(Item::class);
+    }
+
+    public function purchaseOrderItem()
+    {
+        return $this->belongsTo(PurchaseOrderItem::class);
     }
 }

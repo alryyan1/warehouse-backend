@@ -45,6 +45,14 @@ class Permissions
         'purchases.create' => 'إنشاء وتعديل فواتير الشراء',
         'purchases.confirm' => 'تأكيد فواتير الشراء',
 
+        'purchase_requests.view' => 'عرض طلبات الشراء',
+        'purchase_requests.create' => 'إنشاء طلبات الشراء',
+        'purchase_requests.approve' => 'اعتماد ورفض طلبات الشراء',
+
+        'purchase_orders.view' => 'عرض أوامر الشراء',
+        'purchase_orders.create' => 'إنشاء وتعديل وإلغاء أوامر الشراء',
+        'purchase_orders.approve' => 'اعتماد أوامر الشراء',
+
         'requisitions.view.own' => 'عرض طلبات قسمه',
         'requisitions.view.all' => 'عرض طلبات كل الأقسام',
         'requisitions.create' => 'إنشاء طلب',
@@ -71,6 +79,8 @@ class Permissions
         'movements' => 'الحركات',
         'suppliers' => 'الموردون',
         'purchases' => 'المشتريات',
+        'purchase_requests' => 'طلبات وأوامر الشراء',
+        'purchase_orders' => 'طلبات وأوامر الشراء',
         'requisitions' => 'طلبات الأقسام',
         'warehouses' => 'الإدارة',
         'departments' => 'الإدارة',
@@ -91,6 +101,7 @@ class Permissions
             'movements.view', 'movements.in', 'movements.out', 'movements.transfer',
             'suppliers.view',
             'purchases.view', 'purchases.create', 'purchases.confirm',
+            'purchase_requests.view', 'purchase_requests.create', 'purchase_orders.view',
             'requisitions.view.all', 'requisitions.create', 'requisitions.approve', 'requisitions.reject',
             'reports.view',
         ]],
@@ -100,6 +111,7 @@ class Permissions
             'items.view',
             'suppliers.view', 'suppliers.manage',
             'purchases.view', 'purchases.create',
+            'purchase_requests.view', 'purchase_orders.view', 'purchase_orders.create',
         ]],
 
         'department_staff' => ['موظف القسم', [
@@ -114,12 +126,28 @@ class Permissions
             'movements.view',
             'suppliers.view',
             'purchases.view',
+            'purchase_requests.view', 'purchase_orders.view',
             'requisitions.view.all',
             'reports.view',
         ]],
     ];
 
     private static ?array $labels = null;
+
+    /**
+     * Give extra permissions to existing roles (used by migrations that add permissions).
+     * Roles that were deleted or never created are skipped.
+     *
+     * @param  array<string, list<string>>  $map  role name => permissions
+     */
+    public static function grant(array $map): void
+    {
+        foreach ($map as $roleName => $permissions) {
+            Role::where('name', $roleName)->where('guard_name', self::GUARD)->first()?->givePermissionTo($permissions);
+        }
+
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+    }
 
     public static function roleNames(): array
     {

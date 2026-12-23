@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Item;
 use App\Models\Purchase;
 use App\Models\PurchaseItem;
+use App\Models\PurchaseOrder;
 use App\Models\StockMovement;
 use App\Rules\Active;
 use App\Support\ArabicValidation;
@@ -33,9 +34,11 @@ class PurchaseController extends Controller
         'expiry_date' => 'تاريخ الصلاحية',
     ];
 
+    private const RELATIONS = ['supplier', 'warehouse', 'user', 'items.item', 'purchaseOrder:id,status'];
+
     public function index(Request $request)
     {
-        $query = Purchase::with(['supplier', 'warehouse', 'user', 'items.item'])
+        $query = Purchase::with(self::RELATIONS)
             ->latest('purchase_date')
             ->latest('id');
 
@@ -83,17 +86,23 @@ class PurchaseController extends Controller
             'user_id' => $request->user()->id,
         ]);
 
-        return response()->json($purchase->load(['supplier', 'warehouse', 'user', 'items.item']), 201);
+        return response()->json($purchase->load(self::RELATIONS), 201);
     }
 
     public function show(Purchase $purchase)
     {
-        return $purchase->load(['supplier', 'warehouse', 'user', 'items.item']);
+        return $purchase->load(self::RELATIONS);
     }
 
     public function addItem(Request $request, Purchase $purchase)
     {
         $this->ensureDraft($purchase);
+
+        if ($purchase->purchase_order_id) {
+            throw ValidationException::withMessages([
+                'item_id' => 'هذه الفاتورة استلام لأمر شراء، يمكن تعديل كميات أصناف الأمر فقط',
+            ]);
+        }
 
         $line = $request->validate([
             'item_id' => ['required', 'exists:items,id'],
@@ -120,7 +129,7 @@ class PurchaseController extends Controller
             $locked->increment('total_amount', $subtotal);
         });
 
-        return response()->json($purchase->refresh()->load(['supplier', 'warehouse', 'user', 'items.item']), 201);
+        return response()->json($purchase->refresh()->load(self::RELATIONS), 201);
     }
 
     public function updateItem(Request $request, Purchase $purchase, PurchaseItem $item)
@@ -140,6 +149,12 @@ class PurchaseController extends Controller
             $locked = $this->lockDraft($purchase);
             // Re-read the line under the purchase lock so the total is adjusted from its current subtotal.
             $item->refresh();
+
+            if ($item->purchase_order_item_id && (int) $line['item_id'] !== $item->item_id) {
+                throw ValidationException::withMessages([
+                    'item_id' => 'لا يمكن تغيير صنف سطر من أمر الشراء',
+                ]);
+            }
             $subtotal = $line['quantity'] * $line['unit_cost'];
 
             $locked->increment('total_amount', $subtotal - (float) $item->subtotal);
@@ -154,7 +169,7 @@ class PurchaseController extends Controller
             ]);
         });
 
-        return response()->json($purchase->refresh()->load(['supplier', 'warehouse', 'user', 'items.item']));
+        return response()->json($purchase->refresh()->load(self::RELATIONS));
     }
 
     public function destroyItem(Purchase $purchase, PurchaseItem $item)
@@ -170,7 +185,7 @@ class PurchaseController extends Controller
             $item->delete();
         });
 
-        return response()->json($purchase->refresh()->load(['supplier', 'warehouse', 'user', 'items.item']));
+        return response()->json($purchase->refresh()->load(self::RELATIONS));
     }
 
     public function confirm(Request $request, Purchase $purchase)
@@ -228,10 +243,53 @@ class PurchaseController extends Controller
                 Item::whereKey($item->item_id)->update(['cost_price' => $item->unit_cost]);
             }
 
+            if ($locked->purchase_order_id) {
+                $this->recordReceipt($locked, $items);
+            }
+
             $locked->update(['status' => 'confirmed']);
         });
 
-        return response()->json($purchase->refresh()->load(['supplier', 'warehouse', 'user', 'items.item']));
+        return response()->json($purchase->refresh()->load(self::RELATIONS));
+    }
+
+    /**
+     * Adds this receipt's quantities to its purchase order and moves the order to partially
+     * received / received. Must run inside the confirm transaction (after the purchase lock).
+     */
+    private function recordReceipt(Purchase $purchase, $items): void
+    {
+        $order = PurchaseOrder::whereKey($purchase->purchase_order_id)->lockForUpdate()->firstOrFail();
+
+        if (! in_array($order->status, PurchaseOrder::RECEIVABLE, true)) {
+            throw ValidationException::withMessages([
+                'status' => 'أمر الشراء '.$order->number.' لم يعد قابلًا للاستلام',
+            ]);
+        }
+
+        $orderLines = $order->items()->lockForUpdate()->with('item:id,name')->get()->keyBy('id');
+
+        foreach ($items->whereNotNull('purchase_order_item_id')->groupBy('purchase_order_item_id') as $lineId => $received) {
+            $orderLine = $orderLines->get($lineId);
+            $quantity = $received->sum('quantity');
+
+            if (! $orderLine) {
+                throw ValidationException::withMessages(['items' => 'سطر غير موجود في أمر الشراء']);
+            }
+
+            if ($quantity > $orderLine->remaining_quantity) {
+                throw ValidationException::withMessages([
+                    'items' => 'الكمية المستلمة من "'.$orderLine->item->name.'" ('.$quantity
+                        .') أكبر من المتبقي في أمر الشراء ('.$orderLine->remaining_quantity.')',
+                ]);
+            }
+
+            $orderLine->increment('received_quantity', $quantity);
+        }
+
+        // increment() also updated the in-memory lines, so remaining_quantity is current.
+        $fullyReceived = $orderLines->every(fn ($line) => $line->remaining_quantity === 0);
+        $order->update(['status' => $fullyReceived ? 'received' : 'partially_received']);
     }
 
     /**

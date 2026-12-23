@@ -45,6 +45,7 @@ class Purchase extends Model
     protected $fillable = [
         'supplier_id',
         'warehouse_id',
+        'purchase_order_id',
         'invoice_number',
         'purchase_date',
         'total_amount',
@@ -79,5 +80,10 @@ class Purchase extends Model
     public function items()
     {
         return $this->hasMany(PurchaseItem::class);
+    }
+
+    public function purchaseOrder()
+    {
+        return $this->belongsTo(PurchaseOrder::class);
     }
 }

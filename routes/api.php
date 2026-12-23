@@ -7,6 +7,8 @@ use App\Http\Controllers\Api\DepartmentController;
 use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\MovementController;
 use App\Http\Controllers\Api\PurchaseController;
+use App\Http\Controllers\Api\PurchaseOrderController;
+use App\Http\Controllers\Api\PurchaseRequestController;
 use App\Http\Controllers\Api\RequisitionController;
 use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\StockBatchController;
@@ -86,12 +88,45 @@ Route::middleware('auth:sanctum')->group(function () {
     });
     Route::post('/purchases/{purchase}/confirm', [PurchaseController::class, 'confirm'])->middleware('permission:purchases.confirm');
 
+    // Purchase cycle: request -> order -> receipt (a purchase invoice linked to the order)
+    Route::middleware('permission:purchase_requests.view')->group(function () {
+        Route::get('/purchase-requests', [PurchaseRequestController::class, 'index']);
+        Route::get('/purchase-requests/{purchaseRequest}', [PurchaseRequestController::class, 'show']);
+    });
+    Route::middleware('permission:purchase_requests.create')->group(function () {
+        Route::post('/purchase-requests', [PurchaseRequestController::class, 'store']);
+    });
+    // The requester may cancel their own request; reviewers may cancel any (checked in the controller).
+    Route::post('/purchase-requests/{purchaseRequest}/cancel', [PurchaseRequestController::class, 'cancel'])
+        ->middleware('permission:purchase_requests.create|purchase_requests.approve');
+    Route::middleware('permission:purchase_requests.approve')->group(function () {
+        Route::post('/purchase-requests/{purchaseRequest}/approve', [PurchaseRequestController::class, 'approve']);
+        Route::post('/purchase-requests/{purchaseRequest}/reject', [PurchaseRequestController::class, 'reject']);
+    });
+
+    Route::middleware('permission:purchase_orders.view')->group(function () {
+        Route::get('/purchase-orders', [PurchaseOrderController::class, 'index']);
+        Route::get('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'show']);
+    });
+    Route::middleware('permission:purchase_orders.create')->group(function () {
+        Route::post('/purchase-orders', [PurchaseOrderController::class, 'store']);
+        Route::put('/purchase-orders/{purchaseOrder}', [PurchaseOrderController::class, 'update']);
+        Route::post('/purchase-orders/{purchaseOrder}/cancel', [PurchaseOrderController::class, 'cancel']);
+    });
+    Route::post('/purchase-orders/{purchaseOrder}/approve', [PurchaseOrderController::class, 'approve'])->middleware('permission:purchase_orders.approve');
+    Route::post('/purchase-orders/{purchaseOrder}/receive', [PurchaseOrderController::class, 'receive'])->middleware('permission:purchases.create');
+
     // Department requisitions (which departments a user may see is decided in the controller)
     Route::middleware('permission:requisitions.view.own|requisitions.view.all')->group(function () {
         Route::get('/requisitions', [RequisitionController::class, 'index']);
         Route::get('/requisitions/{requisition}', [RequisitionController::class, 'show']);
     });
-    Route::post('/requisitions', [RequisitionController::class, 'store'])->middleware('permission:requisitions.create');
+    Route::middleware('permission:requisitions.create')->group(function () {
+        Route::post('/requisitions', [RequisitionController::class, 'store']);
+        Route::post('/requisitions/{requisition}/items', [RequisitionController::class, 'addItem']);
+        Route::delete('/requisitions/{requisition}/items/{item}', [RequisitionController::class, 'destroyItem']);
+        Route::post('/requisitions/{requisition}/submit', [RequisitionController::class, 'submit']);
+    });
     Route::post('/requisitions/{requisition}/approve', [RequisitionController::class, 'approve'])->middleware('permission:requisitions.approve');
     Route::post('/requisitions/{requisition}/reject', [RequisitionController::class, 'reject'])->middleware('permission:requisitions.reject');
 
