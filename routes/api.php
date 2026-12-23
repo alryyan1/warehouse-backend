@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\ItemController;
 use App\Http\Controllers\Api\MovementController;
 use App\Http\Controllers\Api\PurchaseController;
 use App\Http\Controllers\Api\RequisitionController;
+use App\Http\Controllers\Api\RoleController;
 use App\Http\Controllers\Api\StockBatchController;
 use App\Http\Controllers\Api\StockController;
 use App\Http\Controllers\Api\SupplierController;
@@ -107,10 +108,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/departments/{department}', [DepartmentController::class, 'destroy']);
     });
 
-    Route::middleware('permission:users.manage')->group(function () {
-        Route::get('/roles', [UserController::class, 'roles']);
-        Route::apiResource('users', UserController::class);
+    Route::get('/roles', [RoleController::class, 'index'])->middleware('permission:users.manage|roles.manage');
+    Route::middleware('permission:roles.manage')->group(function () {
+        Route::post('/roles', [RoleController::class, 'store']);
+        Route::put('/roles/{role}', [RoleController::class, 'update']);
+        Route::delete('/roles/{role}', [RoleController::class, 'destroy']);
     });
+
+    Route::apiResource('users', UserController::class)->middleware('permission:users.manage');
 
     Route::middleware('permission:whatsapp.send')->group(function () {
         Route::post('/whatsapp/send-message', [WhatsAppController::class, 'sendMessage']);

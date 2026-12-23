@@ -179,4 +179,93 @@ class PermissionsTest extends TestCase
         $this->postJson('/api/users', ['name' => 'N', 'username' => 'n2', 'password' => 'secret12', 'role' => 'department_staff'])
             ->assertStatus(422)->assertJsonValidationErrors('department_id');
     }
+
+    public function test_admin_creates_a_role_and_its_users_get_its_permissions(): void
+    {
+        Sanctum::actingAs($this->user('admin'));
+
+        $role = $this->postJson('/api/roles', ['label' => 'مشرف المخزن الفرعي', 'permissions' => ['items.view', 'movements.view', 'movements.in']])
+            ->assertCreated()
+            ->assertJsonPath('label', 'مشرف المخزن الفرعي')
+            ->assertJsonPath('users_count', 0)
+            ->json();
+
+        $user = $this->postJson('/api/users', ['name' => 'N', 'username' => 'sub1', 'password' => 'secret12', 'role' => $role['name']])
+            ->assertCreated()
+            ->assertJsonPath('role_label', 'مشرف المخزن الفرعي')
+            ->json();
+        $user = User::find($user['id']);
+
+        $this->stockIn($user)->assertCreated();
+        Sanctum::actingAs($user);
+        $this->getJson('/api/stocks')->assertForbidden();
+
+        // Taking a permission away applies straight away.
+        Sanctum::actingAs($this->user('admin'));
+        $this->putJson("/api/roles/{$role['id']}", ['label' => 'مشرف المخزن الفرعي', 'permissions' => ['items.view', 'movements.view']])
+            ->assertOk();
+        $this->stockIn($user->fresh())->assertForbidden();
+    }
+
+    public function test_admin_role_is_locked(): void
+    {
+        Sanctum::actingAs($this->user('admin'));
+        $admin = \Spatie\Permission\Models\Role::findByName('admin', 'web');
+
+        $this->putJson("/api/roles/{$admin->id}", ['label' => 'X', 'permissions' => []])->assertStatus(422);
+        $this->deleteJson("/api/roles/{$admin->id}")->assertStatus(422);
+        $this->assertCount(count(\App\Support\Permissions::PERMISSIONS), $admin->fresh()->permissions);
+    }
+
+    public function test_role_in_use_cannot_be_deleted(): void
+    {
+        $this->user('purchaser');
+        Sanctum::actingAs($this->user('admin'));
+        $purchaser = \Spatie\Permission\Models\Role::findByName('purchaser', 'web');
+
+        $this->deleteJson("/api/roles/{$purchaser->id}")->assertStatus(422)->assertJsonValidationErrors('role');
+
+        $unused = $this->postJson('/api/roles', ['label' => 'مؤقت', 'permissions' => []])->json();
+        $this->deleteJson("/api/roles/{$unused['id']}")->assertNoContent();
+    }
+
+    public function test_role_validation(): void
+    {
+        Sanctum::actingAs($this->user('admin'));
+
+        $this->postJson('/api/roles', ['label' => 'أمين المخزن', 'permissions' => []])
+            ->assertStatus(422)->assertJsonValidationErrors('label');
+        $this->postJson('/api/roles', ['label' => 'جديد', 'permissions' => ['nuke.everything']])
+            ->assertStatus(422)->assertJsonValidationErrors('permissions.0');
+    }
+
+    public function test_only_role_managers_can_change_roles(): void
+    {
+        Sanctum::actingAs($this->user('storekeeper'));
+
+        $this->getJson('/api/roles')->assertForbidden();
+        $this->postJson('/api/roles', ['label' => 'X', 'permissions' => ['users.manage']])->assertForbidden();
+    }
+
+    public function test_resync_keeps_edited_role_permissions(): void
+    {
+        Sanctum::actingAs($this->user('admin'));
+        $keeper = \Spatie\Permission\Models\Role::findByName('storekeeper', 'web');
+        $this->putJson("/api/roles/{$keeper->id}", ['label' => 'أمين المخزن', 'permissions' => ['items.view']])->assertOk();
+
+        $this->seed(\Database\Seeders\RolesAndPermissionsSeeder::class);
+
+        $this->assertSame(['items.view'], $keeper->fresh()->permissions->pluck('name')->all());
+    }
+
+    public function test_custom_requesting_role_needs_a_department(): void
+    {
+        Sanctum::actingAs($this->user('admin'));
+        $role = $this->postJson('/api/roles', ['label' => 'طالب', 'permissions' => ['items.view', 'requisitions.create', 'requisitions.view.own']])->json();
+
+        $this->postJson('/api/users', ['name' => 'N', 'username' => 'req1', 'password' => 'secret12', 'role' => $role['name']])
+            ->assertStatus(422)->assertJsonValidationErrors('department_id');
+        $this->postJson('/api/users', ['name' => 'N', 'username' => 'req2', 'password' => 'secret12', 'role' => $role['name'], 'department_id' => $this->dept->id])
+            ->assertCreated();
+    }
 }

@@ -26,15 +26,6 @@ class UserController extends Controller
         'is_active' => 'الحالة',
     ];
 
-    /** Roles a user can be given, with their Arabic labels and permissions. */
-    public function roles()
-    {
-        return response()->json([
-            'roles' => Permissions::rolesForApi(),
-            'permissions' => Permissions::PERMISSIONS,
-        ]);
-    }
-
     public function index()
     {
         return User::with('department')->orderBy('name')->get();
@@ -47,7 +38,7 @@ class UserController extends Controller
             'username' => ['required', 'string', 'max:255', 'unique:users,username'],
             'password' => ['required', Password::min(6)],
             'role' => ['required', Rule::in(Permissions::roleNames())],
-            'department_id' => [Rule::requiredIf($request->input('role') === 'department_staff'), 'nullable', 'exists:departments,id'],
+            'department_id' => [Rule::requiredIf(fn () => Permissions::roleNeedsDepartment($request->input('role'))), 'nullable', 'exists:departments,id'],
             'is_active' => ['boolean'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 
@@ -68,7 +59,7 @@ class UserController extends Controller
             'username' => ['required', 'string', 'max:255', 'unique:users,username,'.$user->id],
             'password' => ['nullable', Password::min(6)],
             'role' => ['required', Rule::in(Permissions::roleNames())],
-            'department_id' => [Rule::requiredIf($request->input('role') === 'department_staff'), 'nullable', 'exists:departments,id'],
+            'department_id' => [Rule::requiredIf(fn () => Permissions::roleNeedsDepartment($request->input('role'))), 'nullable', 'exists:departments,id'],
             'is_active' => ['boolean'],
         ], ArabicValidation::messages(), self::ATTRIBUTES);
 

@@ -25,6 +25,7 @@ class ArabicValidation
             'distinct' => ':attribute مكرر',
             'not_regex' => ':attribute يحتوي على أحرف غير مسموحة',
             'array' => ':attribute يجب أن يكون قائمة',
+            'present' => ':attribute مطلوب',
             'date' => ':attribute تاريخ غير صالح',
         ];
     }
